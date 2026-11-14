@@ -1,178 +1,95 @@
-![phase drift signal](figures/phase_shift_vs_time.png)
+# Phase drift in long symplectic simulations of an FPUT-β traveling wave
 
-Example phase shift signal extracted from the simulation.  
-The approximately linear growth indicates a small propagation-speed mismatch.
+A small numerical experiment on one question. When a traveling wave on the periodic FPUT-β lattice is integrated for a long time, the error against the reference wave keeps growing. Is the wave changing shape, or is it only slipping in phase?
 
-# Phase drift in long-time symplectic simulation of an FPUT-beta traveling wave
+For this setup it is almost all phase. Over 1000 wave periods the wave ends up about 0.28 lattice sites away from where the reference speed puts it (the wavelength is 32 sites). Once that shift is removed, the relative L2 error stays below 5e-3 for the whole run.
 
-This repository contains a small reproducible numerical experiment studying phase drift in long-time symplectic simulations of a traveling wave in the periodic Fermi-Pasta-Ulam-Tsingou (FPUT-beta) lattice.
+![direct and aligned error](figures/direct_vs_aligned_error.png)
 
-The main question is why the numerical error appears to grow over long time intervals. In this experiment, two explanations are separated:
+The state is saved four times per period and compared with the initial profile without moving it, so the direct error (blue) is of order one at the quarter-period and half-period samples. Its lower edge is the once-per-period error, which grows as the wave slips. The aligned error (orange) is what is left after the best translation is taken out.
 
-1. genuine deformation of the waveform  
-2. accumulated phase drift caused by a small propagation-speed mismatch
+![phase shift vs time](figures/phase_shift_vs_time.png)
 
-The numerical evidence suggests that most of the observed error growth in this setup is caused by phase drift rather than visible deformation of the waveform.
+The shift left over after subtracting the expected translation `c_ref * t`. It is close to a straight line, with slope about -9e-6 sites per unit time.
 
----
+## Results
 
-# Results at a glance
+All runs use 1000 wave periods (final time about 3.1e4), wavenumber `k = pi/16`, and a speed 0.02 above the linear wave speed.
 
-The main diagnostic is to compare the numerical displacement profile against the reference wave before and after optimal spatial alignment.
+**Time step sweep** (`experiments/validate_time_step.m`)
 
-| Diagnostic | Observed behavior |
-|---|---|
-| Direct waveform error | Grows over long time because the wave drifts relative to the fixed reference |
-| Alignment-based waveform error | Remains much smaller after correcting for translation |
-| Phase shift | Grows approximately linearly in time |
-| Drift estimate | Small, typically on the order of `1e-5` in the tested runs |
-| Energy drift | Remains very small under Störmer-Verlet time integration |
+| dt | drift rate | std. error | R² of linear fit | max aligned error | max relative energy error |
+|---|---|---|---|---|---|
+| 5e-3 | -9.479e-6 | 6e-9 | 0.9985 | 4.5e-3 | 1.9e-9 |
+| 2.5e-3 | -9.147e-6 | 7e-9 | 0.9981 | 4.8e-3 | 5.3e-10 |
+| 1.25e-3 | -9.064e-6 | 7e-9 | 0.9980 | 4.9e-3 | 1.4e-10 |
+| 6.25e-4 | -9.044e-6 | 1.2e-8 | 0.9936 | 4.1e-3 | 2.1e-11 |
 
-The interpretation is that the dominant long-time error is a coherent phase error, not an immediate loss of waveform shape.
+Each time dt is halved, the change in the drift rate shrinks by about a factor of 4 (3.3e-7, then 8.3e-8, then 2.0e-8), which is what a second-order method should give. The drift does not go to zero, though. It settles near -9.04e-6. So only a small part of the drift comes from the time stepping. The rest is a speed mismatch that is already there at small dt, and this repo does not identify where it comes from.
 
----
+**Domain size** (`experiments/validate_repeats.m`)
 
-# Model
+Repeating the base period 1, 3, 5, or 7 times gives the same drift rate (-9.064e-6 at dt = 1.25e-3) and the same aligned error.
 
-We study the periodic FPUT-beta lattice with bond potential
+**Newton tolerance** (`experiments/validate_newton_tolerance.m`)
 
-```text
-phi(r) = 0.5 r^2 + 0.25 r^4
+| relative tolerance | drift rate | max aligned error |
+|---|---|---|
+| 1e-6 | -9.357e-6 | 1.9e-1 |
+| 1e-8 | -9.064e-6 | 4.9e-3 |
+| 1e-10 | -9.064e-6 | 6.6e-3 |
+| 1e-12 | -9.064e-6 | 5.5e-3 |
+
+At 1e-8 and tighter the drift rate does not depend on the tolerance. At 1e-6 the drift is similar but the aligned error reaches 0.19, so with a loosely converged initial wave the shape does degrade by the end of the run.
+
+The other figures (`energy_drift.png`, `drift_vs_dt.png`, `drift_vs_repeats.png`, `drift_vs_newton_tol.png`) are in `figures/`.
+
+## Model
+
+Periodic FPUT-β lattice with bond potential
+
+```math
+\phi(r) = \tfrac{1}{2} r^2 + \tfrac{1}{4} r^4
 ```
 
-and force
+and equations of motion
 
-```text
-phi'(r) = r + r^3
+```math
+\ddot{x}_i = \phi'(x_{i+1} - x_i) - \phi'(x_i - x_{i-1}).
 ```
 
-The equations of motion are
+## Method
 
-```text
-x_ddot_i = phi'(x_{i+1} - x_i) - phi'(x_i - x_{i-1})
+**Traveling wave.** One period of the wave is computed on 32 lattice sites with a Fourier spectral discretization of the traveling-wave equation. The nonlinear system is solved with a Newton-Krylov solver, continuing in the wave speed from the linear speed
+
+```math
+c_0 = \frac{\sqrt{2(1 - \cos k)}}{k}
 ```
 
-with periodic boundary conditions.
+up to `c_ref = c0 + 0.02`. The base period is then repeated to fill the lattice.
 
----
+**Time integration.** Velocity Verlet (Störmer-Verlet), sampled four times per wave period.
 
-# Traveling wave construction
+**Diagnostics.**
 
-A traveling-wave-like profile is computed using
+- *Direct error*: relative L2 difference between the current displacements and the initial profile.
+- *Aligned error*: the same difference after shifting the initial profile by the translation `s(t)` that minimizes it. Shifts smaller than one lattice site are done with FFT interpolation.
+- *Drift rate*: unwrap `s(t)`, subtract the expected translation, and fit a line. The first 10% of samples are left out of the fit. The sign of the slope depends on the shift convention.
+- *Energy*: `H = sum(v_i^2 / 2) + sum(phi(x_{i+1} - x_i))`, reported as relative change from the initial value.
 
-- Fourier spectral discretization
-- Newton continuation
-- a discrete traveling-wave residual equation
-
-Parameters used in the main experiment:
-
-```text
-L = 16
-k = pi / 16
-speed shift target = 0.02
-```
-
-The reference wave speed is
+## Repository layout
 
 ```text
-c_ref = c0 + speed_shift
+src/           build_traveling_wave_frac.m, run_phase_drift_from_tw_frac.m, nsoli.m
+experiments/   the three sweeps above and generate_figures.m
+tests/         smoke_test.m
+figures/       plots used in this README
+archive/       earlier exploratory scripts
 ```
 
-where
+## Reproducing
 
-```text
-c0 = sqrt(2*(1 - cos(k))) / k
-```
-
-The base wave profile is repeated several times to create the full lattice used for time integration.
-
----
-
-# Time integration
-
-The system is integrated using the velocity-Verlet, or Störmer-Verlet, symplectic method.
-
-Parameters used across the repo include:
-
-```text
-smoke-test dt = 0.01
-time-step validation dt = 5e-3, 2.5e-3, 1.25e-3, 6.25e-4
-simulation length about 1000 wave periods for validation runs
-sampling rate = 4 samples per period
-```
-
----
-
-# Diagnostics
-
-Several diagnostics are recorded during the simulation.
-
-**Direct waveform error**  
-Relative L2 difference between the numerical displacement profile and the fixed reference traveling wave profile.
-
-**Alignment-based error**  
-For each sampled displacement profile, the optimal spatial shift `s(t)` is computed by minimizing
-
-```text
-|| u(x,t) - u0(x + s) ||_2
-```
-
-Sub-grid translations are implemented using FFT interpolation.
-
-**Phase drift estimate**  
-The shift signal is
-
-1. unwrapped,
-2. corrected by subtracting the expected translation,
-3. fit using linear regression.
-
-The fitted slope gives a drift-rate estimate in this alignment-shift convention. Its sign depends on the convention used for the spatial shift, so it should be interpreted as the measured coherent phase-drift rate rather than a separately derived wave speed.
-
-**Energy drift**  
-Energy is computed as
-
-```text
-H = sum(0.5 * v_i^2) + sum(phi(x_{i+1} - x_i))
-```
-
-and remains nearly conserved throughout the simulation.
-
----
-
-# Repository structure
-
-```text
-src/
-    build_traveling_wave_frac.m
-    run_phase_drift_from_tw_frac.m
-    nsoli.m
-
-experiments/
-    validate_time_step.m
-    validate_repeats.m
-    validate_newton_tolerance.m
-    generate_figures.m
-
-tests/
-    smoke_test.m
-
-figures/
-    generated plots
-
-archive/
-    earlier exploratory scripts
-```
-
-The `src` directory contains reusable functions.  
-The `experiments` directory contains scripts that run the numerical tests.  
-The `tests` directory contains lightweight checks for path and interface problems.  
-The `figures` directory stores generated plots.
-
----
-
-# Reproducing the experiment
-
-From the repository root, run the following commands in MATLAB:
+From the repository root, in MATLAB:
 
 ```matlab
 addpath('src')
@@ -182,49 +99,26 @@ run('experiments/validate_newton_tolerance.m')
 run('experiments/generate_figures.m')
 ```
 
-The validation scripts write `.mat` and `.csv` result files. The figure-generation script reuses saved results if they already exist.
+Each sweep writes a `.mat` and a `.csv` file with the numbers in the tables above. `generate_figures.m` reuses those files if they exist. The sweeps are long runs (the smallest time step is about 5e7 steps).
 
-The code was developed in MATLAB R2025a and uses only base MATLAB. No toolboxes are needed.
-
-The expected output figures are:
-
-```text
-figures/direct_vs_aligned_error.png
-figures/phase_shift_vs_time.png
-figures/energy_drift.png
-figures/drift_vs_dt.png
-figures/drift_vs_repeats.png
-figures/drift_vs_newton_tol.png
-```
-
----
-
-# Smoke test
-
-A small smoke test is included for checking that the main MATLAB functions still run together on a short problem:
+For a quick check that everything runs:
 
 ```matlab
 run('tests/smoke_test.m')
 ```
 
-This test is meant to catch basic path or interface issues. It is not a replacement for the longer validation sweeps in `experiments`.
+Developed in MATLAB R2025a. Base MATLAB only, no toolboxes.
 
----
+## Limitations
 
-# Notes and limitations
+- One wave only: a single wavenumber, a single speed, and a single integrator. This is evidence for this setup, not a general statement about nonlinear lattices.
+- The aligned error is small but it is not flat. It rises from about 1e-4 to about 4e-3 over the run.
+- The drift is not perfectly linear. At dt = 1.25e-3 the fitted rate over the first half of the run (-9.26e-6) and the second half (-8.71e-6) differ by about 6%.
 
-This repository documents a reproducible numerical experiment rather than a polished software package. The emphasis is on clear numerical diagnostics and interpretation of the results.
+## Third-party code
 
-The results should be read as evidence for this controlled FPUT-beta traveling-wave setup, not as a general theorem for all nonlinear lattices, amplitudes, or numerical methods. The main point is that translation alignment separates phase drift from waveform deformation in a useful and measurable way.
+`src/nsoli.m` is C. T. Kelley's Newton-Krylov solver from *Solving Nonlinear Equations with Newton's Method* (SIAM, 2003). It is included as-is and is not covered by the MIT license in this repository.
 
----
-
-# Third-party code
-
-`src/nsoli.m` is C. T. Kelley's Newton-Krylov solver from *Solving Nonlinear Equations with Newton's Method* (SIAM, 2003). It is used for the Newton solves in the traveling-wave construction. The file is included as-is and is not covered by the MIT license in this repository.
-
----
-
-# Acknowledgements
+## Acknowledgements
 
 Thanks to Patrick Sprenger for guidance on this project.
